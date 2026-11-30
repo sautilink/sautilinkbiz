@@ -5,6 +5,9 @@ import vm from "node:vm";
 
 const interfaceSource = readFileSync(new URL("../assets/business.js", import.meta.url), "utf8");
 const formSource = readFileSync(new URL("../assets/business-form.js", import.meta.url), "utf8");
+const markup = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+const endpoint = "https://rggpyiterdbbugluejcs.supabase.co/functions/v1/sautilink-contact";
+const accepted = () => ({ ok: true, json: async () => ({ ok: true, data: { received: true } }) });
 
 class Element {
   constructor(document, attributes = {}, dataset = {}) {
@@ -40,6 +43,8 @@ class Element {
   querySelectorAll(selector) { return this.queries.get(selector) || []; }
   contains(target) { return target === this || this.children.some((child) => child.contains(target)); }
   focus() { this.ownerDocument.activeElement = this; }
+  dispatchEvent(event) { return !this.dispatch(event.type, { bubbles: event.bubbles }).event.defaultPrevented; }
+  setCustomValidity(message) { this.validationMessage = message; }
   dispatch(type, properties = {}) {
     const event = { type, target: this, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, ...properties };
     const results = (this.listeners.get(type) || []).map((listener) => listener(event));
@@ -47,7 +52,7 @@ class Element {
   }
 }
 
-function setup({ fetchImpl = async () => ({ ok: true, json: async () => ({ ok: true }) }), enhanceForm = false, networkAvailable = true } = {}) {
+function setup({ fetchImpl = async () => accepted(), enhanceForm = false, networkAvailable = true } = {}) {
   const document = new Element(null);
   document.ownerDocument = document;
   document.documentElement = new Element(document);
@@ -90,11 +95,17 @@ function setup({ fetchImpl = async () => ({ ok: true, json: async () => ({ ok: t
   document.queries.set(".sample-carousel", [carousel]);
 
   const form = create("business-form");
-  form.action = "https://formspree.io/f/mqegqrya";
+  form.action = endpoint;
   form.valid = true;
-  form.reportValidity = () => form.valid;
+  form.reportValidity = () => form.valid && !endDate.validationMessage;
   const formatField = create("advertising-format");
   formatField.options = ["", "Promoted Posts", "Image & Carousel Ads", "Video Advertising", "Business Spotlight", "Event & Campaign Promotion"].map((value) => ({ value }));
+  const placement = create("ad-placement");
+  placement.options = ["", "Home feed", "Short Videos", "Search & Explore", "Profiles & post details", "Business spotlight", "Multiple placements"].map(value => ({ value }));
+  const budgetType = create("budget-type");
+  budgetType.options = ["", "Daily", "Total campaign", "Custom quote"].map(value => ({ value }));
+  const startDate = create("campaign-start");
+  const endDate = create("campaign-end");
   const plan = create("selected-plan");
   const budget = create("budget");
   const message = create("message");
@@ -104,11 +115,13 @@ function setup({ fetchImpl = async () => ({ ok: true, json: async () => ({ ok: t
   const clearPlan = create("clear-plan");
   const selectionStatus = create("inquiry-selection-status");
   const formatLink = create(null, {}, { inquiryFormat: "Image & Carousel Ads" });
-  const starter = create(null, {}, { inquiryPlan: "Starter", planBudget: "199" });
-  const growth = create(null, {}, { inquiryPlan: "Growth", planBudget: "599" });
-  const enterprise = create(null, {}, { inquiryPlan: "Enterprise" });
+  const placementLink = create(null, {}, { inquiryPlacement: "Short Videos" });
+  const daily = create(null, {}, { inquiryPlan: "Daily budget", budgetType: "Daily" });
+  const total = create(null, {}, { inquiryPlan: "Total budget", budgetType: "Total campaign" });
+  const reserved = create(null, {}, { inquiryPlan: "Reserved ads", budgetType: "Custom quote" });
   document.queries.set("[data-inquiry-format]", [formatLink]);
-  document.queries.set("[data-inquiry-plan]", [starter, growth, enterprise]);
+  document.queries.set("[data-inquiry-placement]", [placementLink]);
+  document.queries.set("[data-inquiry-plan]", [daily, total, reserved]);
   document.queries.set("[data-current-year]", []);
   const submitButton = create("submit-btn");
   submitButton.textContent = "Submit Advertising Inquiry";
@@ -117,7 +130,8 @@ function setup({ fetchImpl = async () => ({ ok: true, json: async () => ({ ok: t
   const name = create("name"); name.value = "Test person";
   const email = create("email"); email.value = "test@example.test";
   const phone = create("phone");
-  form.fields = { company, name, email, phone, budget, message, advertising_format: formatField, selected_plan: plan };
+  const trap = create(null);
+  form.fields = { company, name, email, phone, budget, message, advertising_format: formatField, selected_plan: plan, ad_placement: placement, budget_type: budgetType, campaign_start: startDate, campaign_end: endDate, _gotcha: trap };
   form.resetCount = 0;
   form.reset = () => {
     form.resetCount += 1;
@@ -130,6 +144,7 @@ function setup({ fetchImpl = async () => ({ ok: true, json: async () => ({ ok: t
       this.values = new Map(Object.entries(sourceForm.fields).map(([key, field]) => [key, field.value]));
     }
     get(name) { return this.values.get(name) ?? null; }
+    [Symbol.iterator]() { return this.values.entries(); }
   }
   const requests = [];
   const fetch = (...args) => { requests.push(args); return fetchImpl(...args); };
@@ -137,10 +152,10 @@ function setup({ fetchImpl = async () => ({ ok: true, json: async () => ({ ok: t
     window.fetch = fetch;
     window.FormData = FormData;
   }
-  const context = vm.createContext({ document, window, fetch, FormData, Date });
+  const context = vm.createContext({ document, window, fetch: networkAvailable ? fetch : undefined, FormData: networkAvailable ? FormData : undefined, Date, Event: class { constructor(type, options = {}) { this.type = type; this.bubbles = !!options.bubbles; } } });
   vm.runInContext(interfaceSource, context);
   if (enhanceForm) vm.runInContext(formSource, context);
-  return { document, window, navigation, toggle, links, navLink, tablist, tabs, panels, objectiveLink, carousel, slides, previous, next, carouselStatus, form, formatField, plan, budget, message, planSummary, planLabel, clearPlan, selectionStatus, formatLink, starter, growth, enterprise, submitButton, formStatus, requests };
+  return { document, window, navigation, toggle, links, navLink, tablist, tabs, panels, objectiveLink, carousel, slides, previous, next, carouselStatus, form, formatField, plan, budget, message, planSummary, planLabel, clearPlan, selectionStatus, formatLink, placementLink, placement, budgetType, startDate, endDate, daily, total, reserved, trap, submitButton, formStatus, requests };
 }
 
 test("format tabs expose one panel and support wraparound, Home and End keyboard navigation", () => {
@@ -176,6 +191,11 @@ test("objective and inquiry links select their intended format without changing 
   assert.equal(ui.message.value, "My original campaign requirements.");
   assert.equal(ui.budget.value, "350–700");
   assert.match(ui.selectionStatus.textContent, /Image & Carousel Ads selected/);
+  ui.placementLink.dispatch("click");
+  assert.equal(ui.placement.value, "Short Videos");
+  assert.equal(ui.formatField.value, "Image & Carousel Ads");
+  assert.equal(ui.message.value, "My original campaign requirements.");
+  assert.match(ui.selectionStatus.textContent, /Short Videos selected/);
 });
 
 test("example carousel changes frames, announces the position and wraps in either direction", () => {
@@ -216,92 +236,160 @@ test("mobile navigation dismisses with Escape, outside interaction, link selecti
   assert.equal(ui.toggle.getAttribute("aria-expanded"), "false");
 });
 
-test("plan selection updates its suggestion while preserving a budget or message the user edits", () => {
+test("budget approaches preserve custom amounts and draft and never invent a price", () => {
   const ui = setup();
   ui.message.value = "Keep this draft exactly as written.";
-  ui.starter.dispatch("click");
-  assert.equal(ui.plan.value, "Starter");
-  assert.equal(ui.budget.value, "199");
+  ui.daily.dispatch("click");
+  assert.equal(ui.budgetType.value, "Daily");
+  assert.equal(ui.plan.value, "Daily budget");
   assert.equal(ui.planSummary.hidden, false);
-  ui.growth.dispatch("click");
-  assert.equal(ui.budget.value, "599");
+  assert.equal(ui.budget.value, "");
   ui.budget.value = "425";
-  ui.budget.dispatch("input");
-  ui.starter.dispatch("click");
+  ui.total.dispatch("click");
+  assert.equal(ui.plan.value, "Total budget");
   assert.equal(ui.budget.value, "425");
-  ui.enterprise.dispatch("click");
+  ui.reserved.dispatch("click");
+  assert.equal(ui.plan.value, "Reserved ads");
+  assert.equal(ui.planLabel.textContent, "Reserved ads · Custom quote");
   assert.equal(ui.budget.value, "425");
-  assert.equal(ui.planLabel.textContent, "Enterprise · Custom pricing");
   ui.clearPlan.dispatch("click");
+  assert.equal(ui.budgetType.value, "");
   assert.equal(ui.plan.value, "");
   assert.equal(ui.planSummary.hidden, true);
   assert.equal(ui.budget.value, "425");
   assert.equal(ui.message.value, "Keep this draft exactly as written.");
-  assert.equal(ui.document.activeElement, ui.budget);
+  assert.equal(ui.document.activeElement, ui.budgetType);
 });
 
-test("removing a plan clears only an automatic budget, and Enterprise has no invented price", () => {
+test("manual budget choices update the summary without inventing a budget", () => {
   const ui = setup();
-  ui.growth.dispatch("click");
-  ui.enterprise.dispatch("click");
+  ui.budgetType.value = "Total campaign";
+  ui.budgetType.dispatch("change");
+  assert.equal(ui.plan.value, "Total budget");
+  assert.equal(ui.planLabel.textContent, "Total budget · USD");
   assert.equal(ui.budget.value, "");
-  ui.starter.dispatch("click");
-  ui.clearPlan.dispatch("click");
-  assert.equal(ui.budget.value, "");
+  ui.budgetType.value = "";
+  ui.budgetType.dispatch("change");
+  assert.equal(ui.planSummary.hidden, true);
   assert.equal(ui.plan.value, "");
 });
 
-test("successful inquiry uses the existing endpoint and FormData, then clears the submitted selection", async () => {
+test("campaign dates reject reversed ranges, accept same-day and reset constraints", async () => {
+  const ui = setup({ enhanceForm: true });
+  ui.startDate.value = "2027-01-15";
+  ui.startDate.dispatch("input");
+  assert.equal(ui.endDate.min, "2027-01-15");
+  ui.endDate.value = "2027-01-14";
+  ui.endDate.dispatch("input");
+  assert.match(ui.endDate.validationMessage, /on or after/);
+  await ui.form.dispatch("submit").completed;
+  assert.equal(ui.requests.length, 0);
+  ui.endDate.value = "2027-01-15";
+  ui.endDate.dispatch("input");
+  assert.equal(ui.endDate.validationMessage, "");
+  await ui.form.dispatch("submit").completed;
+  assert.equal(ui.requests.length, 1);
+  assert.equal(ui.form.resetCount, 1);
+  assert.equal(ui.endDate.min, "");
+  assert.equal(ui.endDate.validationMessage, "");
+});
+
+test("successful inquiry sends JSON to the managed API and resets only after receipt", async () => {
   const ui = setup({ enhanceForm: true });
   ui.message.value = "Please discuss my launch campaign.";
   ui.formatLink.dispatch("click");
-  ui.growth.dispatch("click");
+  ui.placementLink.dispatch("click");
+  ui.total.dispatch("click");
+  ui.budget.value = "599";
+  ui.startDate.value = "2027-01-15";
+  ui.endDate.value = "2027-01-20";
   const submitted = ui.form.dispatch("submit");
   assert.equal(submitted.event.defaultPrevented, true);
   assert.equal(ui.submitButton.disabled, true);
   await submitted.completed;
   assert.equal(ui.requests.length, 1);
-  const [endpoint, request] = ui.requests[0];
-  assert.equal(endpoint, "https://formspree.io/f/mqegqrya");
+  const [url, request] = ui.requests[0];
+  assert.equal(url, endpoint);
   assert.equal(request.method, "POST");
+  assert.equal(request.credentials, "omit");
   assert.equal(request.headers.Accept, "application/json");
-  assert.equal(request.body.sourceForm, ui.form);
-  assert.equal(request.body.get("message"), "Please discuss my launch campaign.");
-  assert.equal(request.body.get("advertising_format"), "Image & Carousel Ads");
-  assert.equal(request.body.get("selected_plan"), "Growth");
-  assert.equal(request.body.get("budget"), "599");
+  assert.equal(request.headers["Content-Type"], "application/json");
+  const payload = JSON.parse(request.body);
+  assert.deepEqual(payload, {
+    company: "A real business", name: "Test person", email: "test@example.test", phone: "",
+    budget: "599", message: "Please discuss my launch campaign.", advertising_format: "Image & Carousel Ads",
+    selected_plan: "Total budget", ad_placement: "Short Videos", budget_type: "Total campaign",
+    campaign_start: "2027-01-15", campaign_end: "2027-01-20", website: "",
+  });
   assert.equal(ui.form.resetCount, 1);
   assert.equal(ui.planSummary.hidden, true);
   assert.equal(ui.plan.value, "");
   assert.equal(ui.formatField.value, "");
+  assert.equal(ui.placement.value, "");
+  assert.equal(ui.budgetType.value, "");
   assert.equal(ui.formStatus.className, "form-status success");
-  assert.match(ui.formStatus.textContent, /submitted successfully/);
+  assert.match(ui.formStatus.textContent, /has been received/);
   assert.equal(ui.submitButton.disabled, false);
   assert.equal(ui.submitButton.textContent, "Submit Advertising Inquiry");
 });
 
 test("server errors retain the inquiry and selection while restoring a usable submit button", async () => {
-  const ui = setup({ enhanceForm: true, fetchImpl: async () => ({ ok: false, json: async () => ({ errors: [{ message: "Please use a valid business email." }] }) }) });
+  const ui = setup({ enhanceForm: true, fetchImpl: async () => ({ ok: false, json: async () => ({ error: { message: "Please use a valid business email." } }) }) });
   ui.message.value = "Do not discard this message.";
-  ui.starter.dispatch("click");
+  ui.daily.dispatch("click");
   await ui.form.dispatch("submit").completed;
   assert.equal(ui.form.resetCount, 0);
   assert.equal(ui.message.value, "Do not discard this message.");
-  assert.equal(ui.plan.value, "Starter");
+  assert.equal(ui.plan.value, "Daily budget");
   assert.equal(ui.planSummary.hidden, false);
   assert.equal(ui.formStatus.className, "form-status error");
   assert.equal(ui.formStatus.textContent, "Please use a valid business email.");
   assert.equal(ui.submitButton.disabled, false);
 });
 
+test("unconfirmed receipts and malformed responses never report success or clear the draft", async () => {
+  for (const response of [
+    { ok: true, json: async () => ({ ok: true }) },
+    { ok: true, json: async () => ({ ok: true, data: { received: false } }) },
+    { ok: true, json: async () => ({ ok: false, data: { received: true } }) },
+    { ok: false, json: async () => ({ ok: true, data: { received: true } }) },
+    { ok: true, json: async () => { throw new SyntaxError("Invalid JSON"); } },
+  ]) {
+    const ui = setup({ enhanceForm: true, fetchImpl: async () => response });
+    ui.message.value = "Preserve this.";
+    await ui.form.dispatch("submit").completed;
+    assert.equal(ui.form.resetCount, 0);
+    assert.equal(ui.message.value, "Preserve this.");
+    assert.equal(ui.formStatus.className, "form-status error");
+    assert.equal(ui.submitButton.disabled, false);
+  }
+});
+
+test("honeypot field is mapped to website for server-side spam handling", async () => {
+  const ui = setup({ enhanceForm: true, fetchImpl: async () => ({ ok: false, json: async () => ({ error: { message: "Rejected" } }) }) });
+  ui.trap.value = "spam";
+  await ui.form.dispatch("submit").completed;
+  const payload = JSON.parse(ui.requests[0][1].body);
+  assert.equal(payload.website, "spam");
+  assert.equal(Object.hasOwn(payload, "_gotcha"), false);
+  assert.equal(ui.form.resetCount, 0);
+});
+
 test("network failures preserve the draft and allow a retry", async () => {
-  const ui = setup({ enhanceForm: true, fetchImpl: async () => { throw new Error("Connection unavailable."); } });
+  let attempts = 0;
+  const ui = setup({ enhanceForm: true, fetchImpl: async () => {
+    if (++attempts === 1) throw new Error("Connection unavailable.");
+    return accepted();
+  } });
   ui.message.value = "A message worth keeping.";
   await ui.form.dispatch("submit").completed;
   assert.equal(ui.message.value, "A message worth keeping.");
   assert.equal(ui.formStatus.textContent, "Connection unavailable.");
   assert.equal(ui.formStatus.className, "form-status error");
   assert.equal(ui.submitButton.disabled, false);
+  await ui.form.dispatch("submit").completed;
+  assert.equal(ui.requests.length, 2);
+  assert.equal(ui.form.resetCount, 1);
 });
 
 test("a pending request blocks duplicate submission and invalid fields block any request", async () => {
@@ -311,17 +399,34 @@ test("a pending request blocks duplicate submission and invalid fields block any
   const first = ui.form.dispatch("submit");
   await ui.form.dispatch("submit").completed;
   assert.equal(ui.requests.length, 1);
-  release({ ok: true, json: async () => ({ ok: true }) });
+  assert.equal(ui.form.resetCount, 0);
+  release(accepted());
   await first.completed;
   ui.form.valid = false;
   await ui.form.dispatch("submit").completed;
   assert.equal(ui.requests.length, 1);
 });
 
-test("without fetch support the existing native form submission remains available", () => {
+test("unsupported JSON submission never falls back to an incompatible native POST", async () => {
   const ui = setup({ enhanceForm: true, networkAvailable: false });
-  assert.equal(ui.form.action, "https://formspree.io/f/mqegqrya");
+  ui.message.value = "Keep this draft.";
   const submitted = ui.form.dispatch("submit");
-  assert.equal(submitted.event.defaultPrevented, false);
+  await submitted.completed;
+  assert.equal(submitted.event.defaultPrevented, true);
   assert.equal(ui.requests.length, 0);
+  assert.equal(ui.form.resetCount, 0);
+  assert.equal(ui.message.value, "Keep this draft.");
+  assert.equal(ui.formStatus.className, "form-status error");
+  assert.equal(ui.submitButton.disabled, false);
+});
+
+test("actual HTML exposes the managed endpoint and new campaign fields", () => {
+  assert.match(markup, /<form\b[^>]*id="business-form"[^>]*action="([^"]+)"/);
+  assert.equal(markup.match(/<form\b[^>]*id="business-form"[^>]*action="([^"]+)"/)[1], endpoint);
+  for (const [id, name] of [["ad-placement", "ad_placement"], ["budget-type", "budget_type"], ["campaign-start", "campaign_start"], ["campaign-end", "campaign_end"]]) {
+    assert.ok(markup.includes('id="' + id + '" name="' + name + '"'), "missing field " + id);
+  }
+  for (const choice of ["Daily", "Total campaign", "Custom quote"]) assert.ok(markup.includes('data-budget-type="' + choice + '"'));
+  assert.ok(markup.includes('name="_gotcha"'));
+  assert.ok(!markup.includes("formspree.io"));
 });
