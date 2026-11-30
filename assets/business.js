@@ -106,56 +106,81 @@
   function setupInquiry() {
     const form = document.getElementById("business-form");
     const formatField = document.getElementById("advertising-format");
+    const placementField = document.getElementById("ad-placement");
     const planField = document.getElementById("selected-plan");
+    const budgetType = document.getElementById("budget-type");
     const budgetField = document.getElementById("budget");
+    const startDate = document.getElementById("campaign-start");
+    const endDate = document.getElementById("campaign-end");
     const planSummary = document.getElementById("selected-plan-summary");
     const planLabel = document.getElementById("selected-plan-label");
     const removePlan = document.getElementById("clear-plan");
     const status = document.getElementById("inquiry-selection-status");
-    if (!form || !formatField || !planField || !budgetField || !planSummary || !planLabel || !removePlan || !status) return;
-    let suggestedBudget = null;
+    if (!form || !formatField || !placementField || !planField || !budgetType || !budgetField || !planSummary || !planLabel || !removePlan || !status) return;
+    const approaches = { "Daily": "Daily budget", "Total campaign": "Total budget", "Custom quote": "Reserved ads" };
 
-    document.querySelectorAll("[data-inquiry-format]").forEach((link) => {
+    function selectValue(field, value) {
+      if (!Array.from(field.options).some(option => option.value === value)) return false;
+      field.value = value;
+      field.dispatchEvent(new Event("change", { bubbles: true }));
+      return true;
+    }
+
+    function syncApproach() {
+      const value = budgetType.value;
+      const label = approaches[value] || "";
+      planField.value = label;
+      planLabel.textContent = label ? (value === "Custom quote" ? label + " · Custom quote" : label + " · USD") : "";
+      planSummary.hidden = !label;
+    }
+
+    document.querySelectorAll("[data-inquiry-format]").forEach(link => {
       link.addEventListener("click", () => {
         const value = link.dataset.inquiryFormat;
-        if (!Array.from(formatField.options).some((option) => option.value === value)) return;
-        formatField.value = value;
-        status.textContent = `${value} selected in the advertising inquiry. Your other details are unchanged.`;
+        if (selectValue(formatField, value)) status.textContent = value + " selected. Your other inquiry details are unchanged.";
       });
     });
-
-    document.querySelectorAll("[data-inquiry-plan]").forEach((link) => {
+    document.querySelectorAll("[data-inquiry-placement]").forEach(link => {
       link.addEventListener("click", () => {
-        const plan = link.dataset.inquiryPlan;
-        const amount = link.dataset.planBudget || "";
-        planField.value = plan;
-        planLabel.textContent = amount ? `${plan} · $${amount} USD / month` : `${plan} · Custom pricing`;
-        planSummary.hidden = false;
-        if (!budgetField.value.trim() || budgetField.value === suggestedBudget) {
-          budgetField.value = amount;
-          suggestedBudget = amount || null;
-        }
-        status.textContent = `${plan} selected in the advertising inquiry. You can change the budget or remove this selection.`;
+        const value = link.dataset.inquiryPlacement;
+        if (selectValue(placementField, value)) status.textContent = value + " selected. Your other inquiry details are unchanged.";
       });
     });
-
-    budgetField.addEventListener("input", () => { suggestedBudget = null; });
-    removePlan.addEventListener("click", () => {
-      planField.value = "";
-      planLabel.textContent = "";
-      planSummary.hidden = true;
-      if (suggestedBudget !== null && budgetField.value === suggestedBudget) budgetField.value = "";
-      suggestedBudget = null;
-      status.textContent = "Plan selection removed. Your other inquiry details are unchanged.";
-      budgetField.focus();
+    document.querySelectorAll("[data-inquiry-plan]").forEach(link => {
+      link.addEventListener("click", () => {
+        const value = link.dataset.budgetType;
+        if (selectValue(budgetType, value)) {
+          syncApproach();
+          status.textContent = approaches[value] + " selected. Enter your preferred budget or leave it open for discussion.";
+        }
+      });
     });
+    budgetType.addEventListener("change", syncApproach);
+    removePlan.addEventListener("click", () => {
+      selectValue(budgetType, "");
+      syncApproach();
+      status.textContent = "Budget approach removed. Your proposed amount and other details are unchanged.";
+      budgetType.focus();
+    });
+    function validateDates() {
+      if (!startDate || !endDate) return;
+      endDate.min = startDate.value;
+      endDate.setCustomValidity(startDate.value && endDate.value && endDate.value < startDate.value ? "End date must be on or after the start date." : "");
+    }
+    startDate?.addEventListener("input", validateDates);
+    endDate?.addEventListener("input", validateDates);
     form.addEventListener("reset", () => {
       planField.value = "";
       planLabel.textContent = "";
       planSummary.hidden = true;
-      suggestedBudget = null;
       status.textContent = "";
+      if (endDate) {
+        endDate.min = "";
+        endDate.setCustomValidity("");
+      }
     });
+    syncApproach();
+    validateDates();
   }
 
   document.documentElement.classList.add("js");
